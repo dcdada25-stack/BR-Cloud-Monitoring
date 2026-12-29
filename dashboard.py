@@ -7,12 +7,12 @@ from collections import deque
 from io import BytesIO
 
 st.set_page_config(
-    page_title="B&R Industrial Monitoring",
+    page_title="EDC-EMD & IMM MACHINE Monitoring",
     page_icon="⚙️",
     layout="wide"
 )
 
-st.title("⚙️ B&R INDUSTRIAL MACHINE MONITORING")
+st.title("⚙️ KL-150 ONLINE MACHINE MONITORING")
 
 if "history" not in st.session_state:
     st.session_state.history = deque(maxlen=100)
