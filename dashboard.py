@@ -2,6 +2,7 @@ import streamlit as st
 import random
 import pandas as pd
 from datetime import datetime
+from zoneinfo import ZoneInfo
 from collections import deque
 from io import BytesIO
 from supabase import create_client
@@ -13,13 +14,340 @@ st.set_page_config(
     layout="wide"
 )
 
-# Supabase credentials must be stored in .streamlit/secrets.toml locally
-# and in Streamlit Cloud -> App settings -> Secrets.
+st.markdown("""
+<style>
+.stButton > button {
+    background-color: #FFD600 !important;
+    color: #000000 !important;
+    border: 1px solid #FFD600 !important;
+    font-weight: bold !important;
+}
+
+.stButton > button p {
+    color: #000000 !important;
+}
+
+.stButton > button:hover {
+    background-color: #F07818 !important;
+    color: #000000 !important;
+}
+
+.stDownloadButton > button {
+    color: #000000 !important;
+    font-weight: bold !important;
+}
+/* Save Settings and Download buttons */
+.stButton button,
+.stDownloadButton button {
+    color: #000000 !important;
+    font-weight: bold !important;
+}
+
+.stButton button p,
+.stDownloadButton button p {
+    color: #000000 !important;
+}
+/* Force all Streamlit buttons to have black text */
+.stButton button,
+.stButton button *,
+button[kind="primary"],
+button[kind="primary"] *,
+button[kind="secondary"],
+button[kind="secondary"] * {
+    color: #000000 !important;
+    -webkit-text-fill-color: #000000 !important;
+    font-weight: bold !important;
+}
+/* SAVE SETTINGS button */
+.stFormSubmitButton button {
+    background-color: #FFD600 !important;
+    color: #000000 !important;
+    -webkit-text-fill-color: #000000 !important;
+    font-weight: bold !important;
+    border: 1px solid #FFD600 !important;
+}
+
+.stFormSubmitButton button p {
+    color: #000000 !important;
+    -webkit-text-fill-color: #000000 !important;
+}
+</style>
+""", unsafe_allow_html=True)
+
+INDIA_TZ = ZoneInfo("Asia/Kolkata")
+
+
+# ---------------- SUPABASE CONNECTION ----------------
+
 SUPABASE_URL = st.secrets["SUPABASE_URL"]
 SUPABASE_KEY = st.secrets["SUPABASE_KEY"]
 supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
+
+# ---------------- MACHINE DATABASE ----------------
+
+def load_machines():
+    response = (
+        supabase.table("machines")
+        .select("*")
+        .eq("is_active", True)
+        .order("machine_name")
+        .execute()
+    )
+    return response.data or []
+
+
+def load_machine_parameters(machine_id):
+    response = (
+        supabase.table("machine_parameters")
+        .select("*")
+        .eq("machine_id", machine_id)
+        .eq("is_enabled", True)
+        .order("parameter_name")
+        .execute()
+    )
+    return response.data or []
+
+
+try:
+    machines = load_machines()
+except Exception as exc:
+    st.error(f"Machine database connection failed: {exc}")
+    st.stop()
+
+if not machines:
+    st.error("No active machines registered in Supabase.")
+    st.stop()
+
+
+# ---------------- MACHINE SELECTION ----------------
+
+machine_codes = [m["machine_code"] for m in machines]
+
+selected_code = st.sidebar.selectbox(
+    "🏭 SELECT MACHINE",
+    machine_codes,
+    format_func=lambda code: next(
+        f'{m["machine_name"]} ({m["machine_code"]})'
+        for m in machines
+        if m["machine_code"] == code
+    ),
+    key="machine_selection"
+)
+
+selected_machine = next(
+    m for m in machines
+    if m["machine_code"] == selected_code
+)
+
+MACHINE_ID = selected_machine["id"]
+MACHINE_NAME = selected_machine["machine_name"]
+CONTROLLER_BRAND = selected_machine["controller_brand"]
+CONTROLLER_MODEL = selected_machine["controller_model"]
+
+# Keep this variable for compatibility with existing dashboard sections.
+controller = CONTROLLER_BRAND
+
+try:
+    machine_parameters = load_machine_parameters(MACHINE_ID)
+except Exception as exc:
+    st.error(f"Parameter loading failed: {exc}")
+    st.stop()
+
+
+# ---------------- CONTROLLER BRANDING ----------------
+
+if controller == "B&R":
+    brand_color = "#F07818"
+    brand_soft = "rgba(240, 120, 24, 0.13)"
+    brand_name = "B&R INDUSTRIAL CONTROLLER"
+else:
+    brand_color = "#F2D500"
+    brand_soft = "rgba(242, 213, 0, 0.13)"
+    brand_name = "FANUC INDUSTRIAL CONTROLLER"
+
+
+st.markdown(
+    f"""
+    <style>
+    .stApp {{
+        background: linear-gradient(
+            180deg, #101820 0%, #111827 42%, #0b1220 100%
+        );
+    }}
+    [data-testid="stSidebar"] {{
+        background: #0b111a;
+        border-right: 1px solid #263445;
+    }}
+    [data-testid="stMetric"] {{
+        background: #172231;
+        border: 1px solid #2c3b4d;
+        border-left: 4px solid {brand_color};
+        padding: 14px 16px;
+        border-radius: 12px;
+    }}
+    [data-testid="stMetricLabel"] p {{
+        color: #b8c5d3 !important;
+        font-weight: 650;
+    }}
+    [data-testid="stMetricValue"] {{
+        color: #f7fafc !important;
+    }}
+    .imm-controller-card {{
+        background: linear-gradient(
+            120deg, {brand_soft}, rgba(18, 29, 43, .96)
+        );
+        border: 1px solid {brand_color};
+        border-left: 7px solid {brand_color};
+        padding: 20px 24px;
+        border-radius: 15px;
+        margin: 8px 0 18px 0;
+    }}
+    .imm-controller-kicker {{
+        color: #aebdca;
+        font-size: 12px;
+        letter-spacing: 2px;
+        font-weight: 700;
+    }}
+    .imm-controller-name {{
+        color: #ffffff;
+        font-size: 27px;
+        font-weight: 850;
+        margin-top: 4px;
+    }}
+    .imm-controller-state {{
+        color: {brand_color};
+        font-size: 13px;
+        font-weight: 800;
+        margin-top: 5px;
+    }}
+    html, body, .stApp {{
+        color: #F4F7FB !important;
+    }}
+    .stApp h1, .stApp h2, .stApp h3,
+    .stApp p, .stApp label {{
+        color: #F4F7FB !important;
+    }}
+    .stApp input, .stApp textarea {{
+        color: #17212B !important;
+    }}
+    .stApp [data-baseweb="select"] * {{
+        color: #17212B !important;
+    }}
+    .stApp button {{
+        color: #17212B !important;
+        font-weight: 700;
+    }}
+    .stApp .block-container {{
+        padding-top: 2.25rem !important;
+        padding-bottom: 3rem !important;
+    }}
+    </style>
+
+    <div class="imm-controller-card">
+        <div class="imm-controller-kicker">
+            IMM | SELECTED MACHINE
+        </div>
+        <div class="imm-controller-name">{MACHINE_NAME}</div>
+        <div class="imm-controller-state">
+            ● {CONTROLLER_BRAND} | {CONTROLLER_MODEL}
+        </div>
+    </div>
+    """,
+    unsafe_allow_html=True
+)
+
+st.sidebar.markdown(
+    f"""
+    <div style="padding:12px;border:1px solid {brand_color};
+    border-radius:10px;background:{brand_soft};">
+        <div style="font-size:11px;">ACTIVE MACHINE</div>
+        <div style="font-size:20px;font-weight:800;color:{brand_color};">
+            {MACHINE_NAME}
+        </div>
+        <div>{CONTROLLER_BRAND} | {CONTROLLER_MODEL}</div>
+    </div>
+    """,
+    unsafe_allow_html=True
+)
+
+st.subheader("🏭 SMART FACTORY | REAL-TIME MACHINE MONITORING")
+
 st.title("⚙️ INDUSTRIAL MACHINE MONITORING (IMM)")
+
+
+# ---------------- MACHINE PARAMETER MONITORING ----------------
+
+st.divider()
+st.header(f"📡 {MACHINE_NAME} - MACHINE PARAMETERS")
+
+try:
+    history_response = (
+        supabase.table("parameter_history")
+        .select(
+            "parameter_code, parameter_value, text_value, "
+            "json_value, recorded_at"
+        )
+        .eq("machine_id", MACHINE_ID)
+        .order("recorded_at", desc=True)
+        .limit(500)
+        .execute()
+    )
+
+    history_rows = history_response.data or []
+
+    # Latest reading for each parameter
+    latest_readings = {}
+
+    for row in history_rows:
+        code = row["parameter_code"]
+
+        if code not in latest_readings:
+            value = row.get("json_value")
+
+            if value is None:
+                value = row.get("text_value")
+
+            if value is None:
+                value = row.get("parameter_value")
+
+            latest_readings[code] = {
+                "value": value,
+                "time": row.get("recorded_at")
+            }
+
+    if not machine_parameters:
+        st.warning("No enabled parameters found for this machine.")
+
+    else:
+        parameter_columns = st.columns(3)
+
+        for index, parameter in enumerate(machine_parameters):
+            code = parameter["parameter_code"]
+            name = parameter["parameter_name"]
+            unit = parameter.get("unit") or ""
+
+            reading = latest_readings.get(code)
+
+            with parameter_columns[index % 3]:
+                if reading is None:
+                    st.metric(name, "Awaiting data")
+                    st.caption(f"{code} | No recorded reading")
+                else:
+                    value = reading["value"]
+
+                    if value is None:
+                        display_value = "No value"
+                    else:
+                        display_value = f"{value} {unit}".strip()
+
+                    st.metric(name, display_value)
+                    st.caption(
+                        f"{code} | Last update: {reading['time']}"
+                    )
+
+except Exception as exc:
+    st.error(f"Parameter history loading failed: {exc}")
 
 # ---------------- SESSION STATE ----------------
 defaults = {
@@ -173,7 +501,20 @@ if not st.session_state.admin_logged:
         else:
             st.sidebar.error("Wrong Password")
 else:
-    st.sidebar.success("Admin Logged In")
+    # st.sidebar.success("Admin Logged In")
+    st.sidebar.markdown("""
+<div style="
+    background-color: #111111;
+    color: #FFD600;
+    padding: 12px;
+    border: 2px solid #FFD600;
+    border-radius: 8px;
+    font-weight: bold;
+    text-align: center;
+">
+    ADMIN LOGGED IN
+</div>
+""", unsafe_allow_html=True)
 
     st.sidebar.subheader("EDIT SHIFT TIMING")
 
@@ -313,11 +654,12 @@ else:
 
 
 def show_graph(parameter, upper_limit, unit):
-    st.markdown(f"### {parameter} Graph")
+    st.markdown(f"### 📈 {parameter.upper()} TREND")
     graph_type = st.selectbox(
-        f"Select {parameter} Graph Type",
+        f"View {parameter} as",
         ["Line", "Bar", "Pie"],
-        key=f"{parameter}_graph_type"
+        key=f"{parameter}_graph_type",
+        label_visibility="collapsed"
     )
 
     df = pd.DataFrame(list(st.session_state.history))
@@ -325,45 +667,58 @@ def show_graph(parameter, upper_limit, unit):
         st.info("Waiting for machine data...")
         return
 
+    chart_df = df[["Time", parameter]].tail(30).copy()
+    chart_df[parameter] = pd.to_numeric(chart_df[parameter], errors="coerce")
+    chart_df = chart_df.dropna()
+    if chart_df.empty:
+        st.info("Waiting for valid machine samples...")
+        return
+
+    latest_value = float(chart_df.iloc[-1][parameter])
     if graph_type == "Line":
-        st.line_chart(df, x="Time", y=parameter)
+        st.line_chart(chart_df, x="Time", y=parameter, height=245)
+        st.caption(
+            f"Latest: {latest_value:.2f} {unit}  |  Samples: {len(chart_df)}")
     elif graph_type == "Bar":
-        st.bar_chart(df, x="Time", y=parameter)
+        st.bar_chart(chart_df, x="Time", y=parameter, height=245)
+        st.caption(
+            f"Latest: {latest_value:.2f} {unit}  |  Samples: {len(chart_df)}")
     else:
-        current_value = float(df.iloc[-1][parameter])
-        remaining = max(0, upper_limit - current_value)
+        remaining = max(0.0, float(upper_limit) - max(0.0, latest_value))
         pie_data = pd.DataFrame({
-            "Part": ["Actual Value", "Remaining to Upper Limit"],
-            "Value": [current_value, remaining]
+            "Part": ["Current", "Remaining to limit"],
+            "Value": [max(0.0, latest_value), remaining]
         })
-        if current_value > upper_limit:
-            st.warning(
-                f"Actual value is above upper limit ({upper_limit} {unit}).")
+        if latest_value > upper_limit:
+            st.warning(f"Above upper limit: {upper_limit} {unit}")
         st.vega_lite_chart(
             pie_data,
             {
-                "mark": {"type": "arc", "innerRadius": 45},
+                "mark": {"type": "arc", "innerRadius": 62, "stroke": "#111827", "strokeWidth": 2},
                 "encoding": {
                     "theta": {"field": "Value", "type": "quantitative"},
-                    "color": {"field": "Part", "type": "nominal"},
+                    "color": {"field": "Part", "type": "nominal",
+                              "scale": {"range": [brand_color, "#405064"]}},
                     "tooltip": [
                         {"field": "Part", "type": "nominal"},
                         {"field": "Value", "type": "quantitative"}
                     ]
-                }
+                },
+                "view": {"stroke": None}
             },
             use_container_width=True
         )
         st.caption(
-            f"Current Value: {current_value} {unit} | Upper Limit: {upper_limit} {unit}")
+            f"Current: {latest_value:.2f} {unit}  |  Reference upper limit: {upper_limit} {unit}")
 
 
 # ---------------- LIVE DASHBOARD ----------------
-st.subheader("LIVE MACHINE DASHBOARD")
+st.subheader("🖥️ LIVE MACHINE DASHBOARD")
 
 
 @st.fragment(run_every="3s")
 def live_dashboard():
+    # ---------------- SHIFT SYNCHRONIZATION ----------------
     try:
         shared_shift_times = read_shift_settings()
         apply_shift_settings(shared_shift_times)
@@ -371,18 +726,19 @@ def live_dashboard():
         st.error(f"Shift timing sync failed: {exc}")
         return
 
-    # Determine the automatic shift using the shared shift schedule.
-    current_time_text = datetime.now().strftime("%H:%M")
+    current_time_text = datetime.now(INDIA_TZ).strftime("%H:%M")
 
     def time_to_minutes(value):
         hour, minute = map(int, value.split(":"))
         return hour * 60 + minute
+
     now_minutes = time_to_minutes(current_time_text)
     automatic_shift = "C"
 
     for shift, timing in st.session_state.shift_times.items():
         start = time_to_minutes(timing["start"])
         end = time_to_minutes(timing["end"])
+
         if start < end:
             if start <= now_minutes < end:
                 automatic_shift = shift
@@ -393,22 +749,42 @@ def live_dashboard():
     st.session_state.selected_shift = automatic_shift
     current_shift = automatic_shift
 
-    # Read the same database row on every refresh so all viewers see shared totals.
+    # ---------------- SHARED PRODUCTION DATA ----------------
     try:
         shared_row = read_machine_state()
         apply_shared_state(shared_row)
         st.caption(
-            f"Database sync: {shared_row.get('updated_at', 'available')}")
+            f"Production database sync: "
+            f"{shared_row.get('updated_at', 'available')}"
+        )
     except Exception as exc:
-        st.error(f"Could not read shared production data from Supabase: {exc}")
+        st.error(f"Could not read shared production data: {exc}")
         return
 
     st.subheader("🏭 AUTOMATIC SHIFT MANAGEMENT")
-    st.success(f"CURRENT SHIFT: {automatic_shift}")
+    # st.success(f"CURRENT SHIFT: {automatic_shift}")
+    st.markdown(
+        f"""
+    <div style="
+        background-color: #111111;
+        color: #FFD600;
+        padding: 14px;
+        border: 2px solid #FFD600;
+        border-radius: 8px;
+        font-size: 22px;
+        font-weight: bold;
+        text-align: center;
+    ">
+        CURRENT SHIFT: {automatic_shift}
+    </div>
+    """,
+        unsafe_allow_html=True
+    )
 
-    # Admin-only test event. Each click records exactly one production event.
+    # Keep existing admin production test unchanged.
     if st.session_state.get("admin_logged", False):
         st.subheader("ADMIN - PRODUCTION TEST")
+
         if st.button("TEST PRODUCTION PULSE"):
             try:
                 supabase.rpc(
@@ -420,182 +796,352 @@ def live_dashboard():
                         "p_rejected": 0
                     }
                 ).execute()
-                st.success("Production event recorded in shared database.")
+
+                st.success("Production event recorded.")
                 apply_shared_state(read_machine_state())
+
             except Exception as exc:
                 st.error(f"Production event failed: {exc}")
 
-    # Simulated machine parameters only. Production counters are NOT simulated.
-    status = random.choice(["RUNNING", "STOP"])
-    voltage = round(random.uniform(370, 430), 2)
-    current = round(random.uniform(3, 23), 2)
-    temperature = round(random.uniform(30, 85), 2)
-    rpm = random.randint(400, 1600)
+    # ---------------- REAL MACHINE PARAMETER DATA ----------------
+    st.divider()
+    st.subheader(f"📡 {MACHINE_NAME} - LIVE MACHINE PARAMETERS")
 
-    # Shift handover history is local to this app session for now.
-    if st.session_state.previous_shift is None:
-        st.session_state.previous_shift = current_shift
+    # ---------------- TEST MACHINE DATA BUTTON ----------------
+    if st.session_state.get("admin_logged", False):
+        if st.button(
+            "🧪 TEST MACHINE DATA",
+            key=f"test_machine_data_{selected_code}"
+        ):
+            try:
+                sample_values = {
+                    "CURRENT": 12.5,
+                    "MACHINE_STATUS": "RUNNING",
+                    "PRODUCTION": 1250,
+                    "RPM": 1200,
+                    "TEMPERATURE": 48.5,
+                    "VOLTAGE": 400.0,
+                    "CNC_ALARM": "NO ALARM",
+                    "CNC_STATUS": "READY",
+                    "CYCLE_TIME": 45.5,
+                    "FEED_RATE": 250.0,
+                    "OPERATING_MODE": "AUTO",
+                    "PART_COUNT": 1250,
+                    "PROGRAM_NUMBER": "O1234",
+                    "SPINDLE_LOAD": 45.0,
+                    "SPINDLE_RPM": 1800,
+                    "X_LOAD": 12.0,
+                    "X_POSITION": 125.5,
+                    "Y_LOAD": 10.0,
+                    "Y_POSITION": 80.5,
+                    "Z_LOAD": 15.0,
+                    "Z_POSITION": 45.5
+                }
 
-    if current_shift != st.session_state.previous_shift:
-        old_shift = st.session_state.previous_shift
-        old_counts = st.session_state.shift_counts[old_shift]
-        st.session_state.shift_handover_history.append({
-            "Date": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "Completed Shift": old_shift,
-            "Total Production": old_counts["total"],
-            "Good Products": old_counts["good"],
-            "Rejected Products": old_counts["rejected"],
-            "Uptime (Seconds)": round(st.session_state.uptime_seconds),
-            "Downtime (Seconds)": round(st.session_state.downtime_seconds)
-        })
-        st.session_state.previous_shift = current_shift
+                test_rows = []
 
-    limits = st.session_state.limits
-    now_text = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    current_datetime = datetime.now()
+                for parameter in machine_parameters:
+                    code = parameter["parameter_code"]
 
-    if st.session_state.last_status_time is not None:
-        elapsed = (current_datetime -
-                   st.session_state.last_status_time).total_seconds()
-        if st.session_state.previous_status == "RUNNING":
-            st.session_state.uptime_seconds += elapsed
-        elif st.session_state.previous_status == "STOP":
-            st.session_state.downtime_seconds += elapsed
+                    if code not in sample_values:
+                        continue
 
-    st.session_state.last_status_time = current_datetime
-    st.session_state.previous_status = status
+                    value = sample_values[code]
 
-    alarms = []
-    if voltage < limits["voltage_low"] or voltage > limits["voltage_high"]:
-        alarms.append(("Voltage", voltage, "Outside voltage limits"))
-    if current < limits["current_low"] or current > limits["current_high"]:
-        alarms.append(("Current", current, "Outside current limits"))
-    if temperature > limits["temperature_high"]:
-        alarms.append(("Temperature", temperature, "High temperature"))
-    if rpm < limits["rpm_low"] or rpm > limits["rpm_high"]:
-        alarms.append(("RPM", rpm, "Outside RPM limits"))
+                    row = {
+                        "machine_id": MACHINE_ID,
+                        "parameter_id": parameter["id"],
+                        "parameter_code": code,
+                        "recorded_at": datetime.now(
+                            INDIA_TZ
+                        ).isoformat()
+                    }
 
-    for parameter, value, description in alarms:
-        st.session_state.alarm_history.append({
-            "Date & Time": now_text,
-            "Parameter": parameter,
-            "Actual Value": value,
-            "Description": description
-        })
+                    if isinstance(value, (int, float)):
+                        row["parameter_value"] = float(value)
+                    else:
+                        row["text_value"] = str(value)
 
-    st.session_state.history.append({
-        "Time": now_text,
-        "Voltage": voltage,
-        "Current": current,
-        "Temperature": temperature,
-        "RPM": rpm,
-        "Status": status
-    })
+                    test_rows.append(row)
 
-    if alarms:
-        st.error("🚨 ALARM: " + ", ".join(item[0] for item in alarms))
+                st.write("TEST: Button clicked")
+                st.write("Machine:", MACHINE_NAME)
+                st.write("Machine ID:", MACHINE_ID)
+                st.write("Records prepared:", len(test_rows))
+
+                if not test_rows:
+                    st.error("No matching parameter records found.")
+
+                else:
+                    result = (
+                        supabase.table("parameter_history")
+                        .insert(test_rows)
+                        .select("id, parameter_code, recorded_at")
+                        .execute()
+                    )
+
+                    st.write("INSERT RESPONSE:")
+                    st.json(result.data or [])
+
+                    if result.data:
+                        st.success(
+                            f"SUCCESS: {len(result.data)} records saved."
+                        )
+                        st.rerun()
+                    else:
+                        st.warning("Insert returned no records.")
+
+            except Exception as exc:
+                st.error("DATABASE INSERT ERROR:")
+                st.exception(exc)
+
+    latest_readings = {}
+    graph_rows = {}
+
+    for row in history_rows:
+        code = row.get("parameter_code")
+
+        if not code:
+            continue
+
+        value = row.get("json_value")
+
+        if value is None:
+            value = row.get("text_value")
+
+        if value is None:
+            value = row.get("parameter_value")
+
+        if code not in latest_readings:
+            latest_readings[code] = {
+                "value": value,
+                "time": row.get("recorded_at")
+            }
+
+        # Keep numeric readings for parameter trend graphs.
+        numeric_value = row.get("parameter_value")
+
+        if numeric_value is not None:
+            try:
+                graph_rows.setdefault(code, []).append({
+                    "Time": row.get("recorded_at"),
+                    "Value": float(numeric_value)
+                })
+            except (TypeError, ValueError):
+                pass
+
+    # ---------------- MACHINE STATUS ----------------
+    status_codes = ["MACHINE_STATUS", "CNC_STATUS"]
+    machine_status = None
+
+    for code in status_codes:
+        reading = latest_readings.get(code)
+        if reading and reading["value"] is not None:
+            machine_status = reading["value"]
+            break
+
+    status_col1, status_col2 = st.columns(2)
+
+    with status_col1:
+        st.metric(
+            "MACHINE STATUS",
+            str(machine_status) if machine_status is not None
+            else "Awaiting data"
+        )
+
+    with status_col2:
+        latest_update = None
+
+        if latest_readings:
+            latest_update = max(
+                (
+                    item["time"]
+                    for item in latest_readings.values()
+                    if item["time"]
+                ),
+                default=None
+            )
+
+        st.metric(
+            "LAST DATA UPDATE",
+            str(latest_update) if latest_update else "No data"
+        )
+
+    # ---------------- PARAMETER DISPLAY ----------------
+    st.markdown("### ⚙️ PARAMETER READINGS")
+
+    if not machine_parameters:
+        st.warning("No enabled parameters configured for this machine.")
+
     else:
-        st.success("NORMAL: All Parameters Within Demo Limits")
+        parameter_columns = st.columns(3)
 
-    st.write("Machine Status:", status)
+        for index, parameter in enumerate(machine_parameters):
+            code = parameter["parameter_code"]
+            name = parameter["parameter_name"]
+            unit = parameter.get("unit") or ""
 
-    uptime = int(st.session_state.uptime_seconds)
-    downtime = int(st.session_state.downtime_seconds)
-    uh, ur = divmod(uptime, 3600)
-    um, us = divmod(ur, 60)
-    dh, dr = divmod(downtime, 3600)
-    dm, ds = divmod(dr, 60)
-    uptime_text = f"{uh:02d}:{um:02d}:{us:02d}"
-    downtime_text = f"{dh:02d}:{dm:02d}:{ds:02d}"
+            reading = latest_readings.get(code)
 
-    st.subheader("⏱️ MACHINE RUNNING TIME")
-    u1, u2 = st.columns(2)
-    u1.metric("🟢 TOTAL UPTIME", uptime_text)
-    u2.metric("🔴 TOTAL DOWNTIME", downtime_text)
+            with parameter_columns[index % 3]:
+                if reading is None:
+                    st.metric(name, "Awaiting data")
+                    st.caption(f"{code} | No recorded reading")
+                else:
+                    value = reading["value"]
 
-    total_time = uptime + downtime
-    availability = (uptime / total_time) * 100 if total_time > 0 else 0
-    st.metric("📊 MACHINE AVAILABILITY", f"{availability:.1f}%")
+                    if value is None:
+                        display_value = "No value"
+                    elif isinstance(value, (dict, list)):
+                        display_value = str(value)
+                    else:
+                        display_value = f"{value} {unit}".strip()
+
+                    st.metric(name, display_value)
+                    st.caption(
+                        f"{code} | Last update: "
+                        f"{reading['time'] or 'Unknown'}"
+                    )
+
+    # ---------------- PARAMETER TREND GRAPH ----------------
+    st.divider()
+    st.subheader("📊 MACHINE PARAMETER ANALYTICS")
+
+    numeric_codes = [
+        code for code, rows in graph_rows.items()
+        if len(rows) > 1
+    ]
+
+    if numeric_codes:
+        parameter_names = {
+            p["parameter_code"]: p["parameter_name"]
+            for p in machine_parameters
+        }
+
+        selected_graph_code = st.selectbox(
+            "SELECT PARAMETER FOR TREND",
+            numeric_codes,
+            format_func=lambda code: (
+                f"{parameter_names.get(code, code)} ({code})"
+            ),
+            key=f"graph_parameter_{selected_code}"
+        )
+
+        graph_data = pd.DataFrame(
+            graph_rows[selected_graph_code]
+        )
+
+        graph_data["Time"] = pd.to_datetime(
+            graph_data["Time"], errors="coerce"
+        )
+
+        graph_data = (
+            graph_data.dropna(subset=["Time"])
+            .sort_values("Time")
+            .set_index("Time")
+        )
+
+        if not graph_data.empty:
+            st.line_chart(
+                graph_data["Value"],
+                use_container_width=True
+            )
+    else:
+        st.info(
+            "Numeric history is not available yet. "
+            "Graphs will appear when machine data is recorded."
+        )
+
+    # ---------------- SHARED PRODUCTION COUNTERS ----------------
+    st.divider()
+    st.subheader("🏭 PRODUCTION MONITORING")
 
     total = st.session_state.total_production
     good = st.session_state.good_products
     rejected = st.session_state.rejected_products
-    rejection_percent = rejected / total * 100 if total > 0 else 0
 
-    st.divider()
-    st.subheader("🏭 PRODUCTION MONITORING")
+    rejection_percent = (
+        rejected / total * 100 if total > 0 else 0
+    )
+
     p1, p2, p3, p4 = st.columns(4)
     p1.metric("TOTAL PRODUCTION", total)
     p2.metric("GOOD PRODUCTS", good)
     p3.metric("REJECTED PRODUCTS", rejected)
     p4.metric("REJECTION %", f"{rejection_percent:.1f}%")
 
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Voltage", f"{voltage} V")
-    c2.metric("Current", f"{current} A")
-    c3.metric("Temperature", f"{temperature} °C")
-    c4.metric("RPM", rpm)
+    st.caption(
+        "Production counters above continue using the existing "
+        "shared production database."
+    )
 
+    # ---------------- ACTUAL DATABASE ALARMS ----------------
     st.divider()
-    st.subheader("📊 INDIVIDUAL GRAPH SETTINGS")
-    col1, col2 = st.columns(2)
-    with col1:
-        show_graph("Voltage", limits["voltage_high"], "V")
-        st.divider()
-        show_graph("Temperature", limits["temperature_high"], "°C")
-    with col2:
-        show_graph("Current", limits["current_high"], "A")
-        st.divider()
-        show_graph("RPM", limits["rpm_high"], "RPM")
+    st.subheader("🚨 ACTIVE MACHINE ALARMS")
 
-    st.divider()
-    st.subheader("⚙️ MACHINE STATUS DISTRIBUTION")
-    status_df = pd.DataFrame(list(st.session_state.history))
-    if not status_df.empty:
-        status_counts = (
-            status_df["Status"].value_counts()
-            .rename_axis("Machine Status")
-            .reset_index(name="Count")
+    try:
+        alarm_response = (
+            supabase.table("machine_alarms")
+            .select(
+                "alarm_code, alarm_message, alarm_severity, occurred_at"
+            )
+            .eq("machine_id", MACHINE_ID)
+            .eq("is_active", True)
+            .order("occurred_at", desc=True)
+            .limit(100)
+            .execute()
         )
-        status_counts["Percentage"] = (
-            status_counts["Count"] / status_counts["Count"].sum() * 100
-        ).round(1)
-        status_counts["Percentage Label"] = status_counts["Percentage"].astype(
-            str) + "%"
 
-        st.vega_lite_chart(
-            status_counts,
-            {
-                "layer": [
-                    {
-                        "mark": {"type": "arc", "innerRadius": 45},
-                        "encoding": {
-                            "theta": {"field": "Count", "type": "quantitative"},
-                            "color": {"field": "Machine Status", "type": "nominal"},
-                            "tooltip": [
-                                {"field": "Machine Status"},
-                                {"field": "Count"},
-                                {"field": "Percentage", "format": ".1f"}
-                            ]
-                        }
-                    },
-                    {
-                        "mark": {
-                            "type": "text",
-                            "radius": 100,
-                            "fontSize": 14,
-                            "fontWeight": "bold"
-                        },
-                        "encoding": {
-                            "theta": {"field": "Count", "type": "quantitative"},
-                            "text": {"field": "Percentage Label"},
-                            "color": {"value": "white"}
-                        }
-                    }
-                ]
-            },
-            use_container_width=True
-        )
+        active_alarms = alarm_response.data or []
+
+        if active_alarms:
+            alarm_df = pd.DataFrame(active_alarms)
+
+            def color_alarm(row):
+                severity = str(row["alarm_severity"]).upper()
+
+                if severity in ["CRITICAL", "HIGH"]:
+                    color = "background-color: #B71C1C; color: white; font-weight: bold"
+                elif severity in ["MEDIUM", "WARNING"]:
+                    color = "background-color: #FFD600; color: black; font-weight: bold"
+                else:
+                    color = "background-color: #228B22; color: white; font-weight: bold"
+
+                return [color] * len(row)
+
+            styled_alarms = alarm_df.style.apply(
+                color_alarm,
+                axis=1
+            )
+
+            st.dataframe(
+                styled_alarms,
+                use_container_width=True,
+                hide_index=True
+            )
+
+        else:
+            # st.success("No active alarms recorded in database.")
+            st.markdown("""
+<div style="
+    background-color: #228B22;
+    color: white;
+    padding: 12px;
+    border-radius: 8px;
+    font-weight: bold;
+    text-align: center;
+">
+    NO ACTIVE ALARMS
+</div>
+""", unsafe_allow_html=True)
+
+    except Exception as exc:
+        st.warning(f"Could not load machine alarms: {exc}")
+
+    st.caption(
+        f"IMM | {MACHINE_NAME} | {CONTROLLER_BRAND} "
+        f"{CONTROLLER_MODEL} | Database readings"
+    )
 
 
 live_dashboard()
@@ -673,7 +1219,19 @@ if st.session_state.shift_handover_history:
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     )
 else:
-    st.info("No Shift Handover Record Available Yet.")
+    # st.info("No Shift Handover Record Available Yet.")
+    st.markdown("""
+<div style="
+    background-color: #228B22;
+    color: white;
+    padding: 12px;
+    border-radius: 8px;
+    font-weight: bold;
+    text-align: center;
+">
+    NO SHIFT HANDOVER RECORD AVAILABLE YET
+</div>
+""", unsafe_allow_html=True)
 
 
 # ---------------- ALARM HISTORY ----------------
@@ -682,7 +1240,30 @@ st.header("🚨 ALARM HISTORY")
 
 if st.session_state.alarm_history:
     alarm_df = pd.DataFrame(st.session_state.alarm_history)
-    st.dataframe(alarm_df, use_container_width=True)
+
+    def color_alarm_history(row):
+        severity = str(
+            row.get("alarm_severity", row.get("severity", ""))).upper()
+
+        if severity in ["CRITICAL", "HIGH"]:
+            color = "background-color: #B71C1C; color: white; font-weight: bold"
+        elif severity in ["MEDIUM", "WARNING"]:
+            color = "background-color: #FFD600; color: black; font-weight: bold"
+        else:
+            color = "background-color: #228B22; color: white; font-weight: bold"
+
+        return [color] * len(row)
+
+    styled_alarm_df = alarm_df.style.apply(
+        color_alarm_history,
+        axis=1
+    )
+
+    st.dataframe(
+        styled_alarm_df,
+        use_container_width=True,
+        hide_index=True
+    )
 
     alarm_output = BytesIO()
     with pd.ExcelWriter(alarm_output, engine="openpyxl") as writer:
@@ -694,7 +1275,21 @@ if st.session_state.alarm_history:
         file_name="IMM_Alarm_History.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     )
-else:
-    st.info("No alarms recorded yet.")
 
-st.caption("SIMULATION DATA ONLY - Not connected to actual PLC")
+else:
+    st.markdown("""
+    <div style="
+        background-color: #228B22;
+        color: white;
+        padding: 12px;
+        border-radius: 8px;
+        font-weight: bold;
+        text-align: center;
+    ">
+        NO ALARMS RECORDED YET
+    </div>
+    """, unsafe_allow_html=True)
+st.caption(
+    f"IMM MONITORING PLATFORM | {MACHINE_NAME} | "
+    f"{CONTROLLER_BRAND} SELECTED | SUPABASE DATABASE READINGS"
+)
